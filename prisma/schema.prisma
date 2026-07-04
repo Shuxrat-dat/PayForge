@@ -1,0 +1,894 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Identity & access
+// ---------------------------------------------------------------------------
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+model User {
+  id              String     @id @default(cuid())
+  email           String     @unique
+  passwordHash    String     @map("password_hash")
+  firstName       String     @map("first_name")
+  lastName        String     @map("last_name")
+  status          UserStatus @default(ACTIVE)
+  emailVerifiedAt DateTime?  @map("email_verified_at")
+  lastLoginAt     DateTime?  @map("last_login_at")
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
+
+  roles              UserRole[]
+  sessions           Session[]
+  verificationTokens VerificationToken[]
+  notifications      Notification[]
+  merchant           Merchant?
+
+  @@map("users")
+}
+
+model Role {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  description String?
+
+  users       UserRole[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String  @id @default(cuid())
+  key         String  @unique
+  description String?
+
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  userId String @map("user_id")
+  roleId String @map("role_id")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String @map("role_id")
+  permissionId String @map("permission_id")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model Session {
+  id            String    @id @default(cuid())
+  userId        String    @map("user_id")
+  ipAddress     String?   @map("ip_address")
+  userAgent     String?   @map("user_agent")
+  lastSeenAt    DateTime  @default(now()) @map("last_seen_at")
+  expiresAt     DateTime  @map("expires_at")
+  revokedAt     DateTime? @map("revoked_at")
+  revokedReason String?   @map("revoked_reason")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model RefreshToken {
+  id         String    @id @default(cuid())
+  sessionId  String    @map("session_id")
+  tokenHash  String    @unique @map("token_hash")
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@map("refresh_tokens")
+}
+
+enum VerificationTokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+model VerificationToken {
+  id        String                @id @default(cuid())
+  userId    String                @map("user_id")
+  type      VerificationTokenType
+  tokenHash String                @unique @map("token_hash")
+  expiresAt DateTime              @map("expires_at")
+  usedAt    DateTime?             @map("used_at")
+  createdAt DateTime              @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("verification_tokens")
+}
+
+// ---------------------------------------------------------------------------
+// Merchants & API access
+// ---------------------------------------------------------------------------
+
+enum MerchantStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+model Merchant {
+  id                  String         @id @default(cuid())
+  publicId            String         @unique @map("public_id")
+  ownerId             String         @unique @map("owner_id")
+  businessName        String         @map("business_name")
+  country             String         @db.Char(2)
+  defaultCurrency     String         @map("default_currency") @db.Char(3)
+  status              MerchantStatus @default(PENDING)
+  statementDescriptor String?        @map("statement_descriptor")
+  websiteUrl          String?        @map("website_url")
+  feeBps              Int            @default(250) @map("fee_bps")
+  createdAt           DateTime       @default(now()) @map("created_at")
+  updatedAt           DateTime       @updatedAt @map("updated_at")
+
+  owner            User              @relation(fields: [ownerId], references: [id])
+  apiKeys          ApiKey[]
+  customers        Customer[]
+  wallets          Wallet[]
+  plans            Plan[]
+  paymentIntents   PaymentIntent[]
+  payments         Payment[]
+  transactions     Transaction[]
+  checkoutSessions CheckoutSession[]
+  invoices         Invoice[]
+  subscriptions    Subscription[]
+  refunds          Refund[]
+  disputes         Dispute[]
+  webhookEndpoints WebhookEndpoint[]
+  webhookEvents    WebhookEvent[]
+  idempotencyKeys  IdempotencyKey[]
+  fraudAssessments FraudAssessment[]
+  auditLogs        AuditLog[]
+
+  @@map("merchants")
+}
+
+enum ApiKeyType {
+  SECRET
+  PUBLISHABLE
+}
+
+model ApiKey {
+  id         String     @id @default(cuid())
+  merchantId String     @map("merchant_id")
+  name       String
+  type       ApiKeyType
+  prefix     String
+  keyHash    String     @unique @map("key_hash")
+  last4      String     @db.Char(4)
+  lastUsedAt DateTime?  @map("last_used_at")
+  expiresAt  DateTime?  @map("expires_at")
+  revokedAt  DateTime?  @map("revoked_at")
+  createdBy  String?    @map("created_by")
+  createdAt  DateTime   @default(now()) @map("created_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId])
+  @@map("api_keys")
+}
+
+// ---------------------------------------------------------------------------
+// Customers & payment methods
+// ---------------------------------------------------------------------------
+
+model Customer {
+  id          String    @id @default(cuid())
+  publicId    String    @unique @map("public_id")
+  merchantId  String    @map("merchant_id")
+  email       String
+  name        String?
+  phone       String?
+  description String?
+  metadata    Json?
+  deletedAt   DateTime? @map("deleted_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  merchant         Merchant          @relation(fields: [merchantId], references: [id])
+  paymentMethods   PaymentMethod[]
+  wallets          Wallet[]
+  paymentIntents   PaymentIntent[]
+  checkoutSessions CheckoutSession[]
+  invoices         Invoice[]
+  subscriptions    Subscription[]
+  transactions     Transaction[]
+
+  @@index([merchantId, email])
+  @@index([merchantId, createdAt])
+  @@map("customers")
+}
+
+enum PaymentMethodType {
+  CARD
+}
+
+enum CardBrand {
+  VISA
+  MASTERCARD
+  AMEX
+  DISCOVER
+  UNKNOWN
+}
+
+model PaymentMethod {
+  id          String            @id @default(cuid())
+  publicId    String            @unique @map("public_id")
+  customerId  String            @map("customer_id")
+  type        PaymentMethodType @default(CARD)
+  brand       CardBrand
+  last4       String            @db.Char(4)
+  expMonth    Int               @map("exp_month")
+  expYear     Int               @map("exp_year")
+  fingerprint String
+  isDefault   Boolean           @default(false) @map("is_default")
+  detachedAt  DateTime?         @map("detached_at")
+  createdAt   DateTime          @default(now()) @map("created_at")
+
+  customer      Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  payments      Payment[]
+  intents       PaymentIntent[]
+  subscriptions Subscription[]
+
+  @@index([customerId])
+  @@index([fingerprint])
+  @@map("payment_methods")
+}
+
+// ---------------------------------------------------------------------------
+// Wallets & ledger
+// ---------------------------------------------------------------------------
+
+enum WalletOwnerType {
+  MERCHANT
+  CUSTOMER
+}
+
+model Wallet {
+  id              String          @id @default(cuid())
+  publicId        String          @unique @map("public_id")
+  ownerType       WalletOwnerType @map("owner_type")
+  merchantId      String?         @map("merchant_id")
+  customerId      String?         @map("customer_id")
+  currency        String          @db.Char(3)
+  availableAmount BigInt          @default(0) @map("available_amount")
+  pendingAmount   BigInt          @default(0) @map("pending_amount")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  merchant Merchant?     @relation(fields: [merchantId], references: [id])
+  customer Customer?     @relation(fields: [customerId], references: [id])
+  entries  LedgerEntry[]
+
+  @@unique([merchantId, currency])
+  @@unique([customerId, currency])
+  @@map("wallets")
+}
+
+enum LedgerDirection {
+  CREDIT
+  DEBIT
+}
+
+enum LedgerEntryType {
+  PAYMENT
+  REFUND
+  FEE
+  TOP_UP
+  TRANSFER
+  ADJUSTMENT
+  DISPUTE_HOLD
+  DISPUTE_RELEASE
+}
+
+model LedgerEntry {
+  id           String          @id @default(cuid())
+  walletId     String          @map("wallet_id")
+  direction    LedgerDirection
+  type         LedgerEntryType
+  amount       BigInt
+  currency     String          @db.Char(3)
+  balanceAfter BigInt          @map("balance_after")
+  sourceType   String?         @map("source_type")
+  sourceId     String?         @map("source_id")
+  entryKey     String?         @map("entry_key")
+  description  String?
+  createdAt    DateTime        @default(now()) @map("created_at")
+
+  wallet Wallet @relation(fields: [walletId], references: [id])
+
+  @@unique([walletId, entryKey])
+  @@index([walletId, createdAt])
+  @@index([sourceType, sourceId])
+  @@map("ledger_entries")
+}
+
+// ---------------------------------------------------------------------------
+// Payments
+// ---------------------------------------------------------------------------
+
+enum TransactionType {
+  CHARGE
+  REFUND
+  FEE
+  TOP_UP
+  TRANSFER
+  ADJUSTMENT
+  DISPUTE
+}
+
+enum TransactionStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+model Transaction {
+  id          String            @id @default(cuid())
+  publicId    String            @unique @map("public_id")
+  merchantId  String            @map("merchant_id")
+  customerId  String?           @map("customer_id")
+  type        TransactionType
+  status      TransactionStatus @default(PENDING)
+  amount      BigInt
+  feeAmount   BigInt            @default(0) @map("fee_amount")
+  netAmount   BigInt            @map("net_amount")
+  currency    String            @db.Char(3)
+  sourceType  String?           @map("source_type")
+  sourceId    String?           @map("source_id")
+  description String?
+  createdAt   DateTime          @default(now()) @map("created_at")
+
+  merchant Merchant  @relation(fields: [merchantId], references: [id])
+  customer Customer? @relation(fields: [customerId], references: [id])
+
+  @@index([merchantId, createdAt])
+  @@index([merchantId, type, status])
+  @@index([sourceType, sourceId])
+  @@map("transactions")
+}
+
+enum PaymentIntentStatus {
+  REQUIRES_PAYMENT_METHOD
+  REQUIRES_CONFIRMATION
+  PROCESSING
+  SUCCEEDED
+  CANCELED
+  FAILED
+}
+
+model PaymentIntent {
+  id                  String              @id @default(cuid())
+  publicId            String              @unique @map("public_id")
+  merchantId          String              @map("merchant_id")
+  customerId          String?             @map("customer_id")
+  paymentMethodId     String?             @map("payment_method_id")
+  amount              BigInt
+  currency            String              @db.Char(3)
+  status              PaymentIntentStatus @default(REQUIRES_PAYMENT_METHOD)
+  clientSecret        String              @unique @map("client_secret")
+  description         String?
+  statementDescriptor String?             @map("statement_descriptor")
+  metadata            Json?
+  lastErrorCode       String?             @map("last_error_code")
+  lastErrorMessage    String?             @map("last_error_message")
+  canceledAt          DateTime?           @map("canceled_at")
+  succeededAt         DateTime?           @map("succeeded_at")
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+
+  merchant        Merchant         @relation(fields: [merchantId], references: [id])
+  customer        Customer?        @relation(fields: [customerId], references: [id])
+  paymentMethod   PaymentMethod?   @relation(fields: [paymentMethodId], references: [id])
+  payments        Payment[]
+  refunds         Refund[]
+  disputes        Dispute[]
+  fraudAssessment FraudAssessment?
+  checkoutSession CheckoutSession?
+  invoice         Invoice?
+
+  @@index([merchantId, status, createdAt])
+  @@index([merchantId, customerId])
+  @@map("payment_intents")
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+model Payment {
+  id              String        @id @default(cuid())
+  publicId        String        @unique @map("public_id")
+  paymentIntentId String        @map("payment_intent_id")
+  merchantId      String        @map("merchant_id")
+  paymentMethodId String?       @map("payment_method_id")
+  amount          BigInt
+  feeAmount       BigInt        @default(0) @map("fee_amount")
+  currency        String        @db.Char(3)
+  status          PaymentStatus @default(PENDING)
+  failureCode     String?       @map("failure_code")
+  failureMessage  String?       @map("failure_message")
+  processedAt     DateTime?     @map("processed_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  paymentIntent PaymentIntent  @relation(fields: [paymentIntentId], references: [id])
+  merchant      Merchant       @relation(fields: [merchantId], references: [id])
+  paymentMethod PaymentMethod? @relation(fields: [paymentMethodId], references: [id])
+
+  @@index([paymentIntentId])
+  @@index([merchantId, createdAt])
+  @@map("payments")
+}
+
+// ---------------------------------------------------------------------------
+// Checkout
+// ---------------------------------------------------------------------------
+
+enum CheckoutSessionStatus {
+  OPEN
+  COMPLETE
+  EXPIRED
+}
+
+model CheckoutSession {
+  id              String                @id @default(cuid())
+  publicId        String                @unique @map("public_id")
+  merchantId      String                @map("merchant_id")
+  customerId      String?               @map("customer_id")
+  paymentIntentId String?               @unique @map("payment_intent_id")
+  status          CheckoutSessionStatus @default(OPEN)
+  currency        String                @db.Char(3)
+  amountTotal     BigInt                @map("amount_total")
+  customerEmail   String?               @map("customer_email")
+  successUrl      String                @map("success_url")
+  cancelUrl       String                @map("cancel_url")
+  metadata        Json?
+  expiresAt       DateTime              @map("expires_at")
+  completedAt     DateTime?             @map("completed_at")
+  createdAt       DateTime              @default(now()) @map("created_at")
+  updatedAt       DateTime              @updatedAt @map("updated_at")
+
+  merchant      Merchant           @relation(fields: [merchantId], references: [id])
+  customer      Customer?          @relation(fields: [customerId], references: [id])
+  paymentIntent PaymentIntent?     @relation(fields: [paymentIntentId], references: [id])
+  lineItems     CheckoutLineItem[]
+
+  @@index([merchantId, status, createdAt])
+  @@index([status, expiresAt])
+  @@map("checkout_sessions")
+}
+
+model CheckoutLineItem {
+  id          String  @id @default(cuid())
+  sessionId   String  @map("session_id")
+  name        String
+  description String?
+  unitAmount  BigInt  @map("unit_amount")
+  quantity    Int
+  currency    String  @db.Char(3)
+
+  session CheckoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@map("checkout_line_items")
+}
+
+// ---------------------------------------------------------------------------
+// Billing: plans, subscriptions, invoices
+// ---------------------------------------------------------------------------
+
+enum BillingInterval {
+  DAY
+  WEEK
+  MONTH
+  YEAR
+}
+
+model Plan {
+  id              String          @id @default(cuid())
+  publicId        String          @unique @map("public_id")
+  merchantId      String          @map("merchant_id")
+  name            String
+  description     String?
+  amount          BigInt
+  currency        String          @db.Char(3)
+  interval        BillingInterval
+  intervalCount   Int             @default(1) @map("interval_count")
+  trialPeriodDays Int             @default(0) @map("trial_period_days")
+  active          Boolean         @default(true)
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  merchant      Merchant       @relation(fields: [merchantId], references: [id])
+  subscriptions Subscription[]
+
+  @@index([merchantId, active])
+  @@map("plans")
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  UNPAID
+}
+
+model Subscription {
+  id                     String             @id @default(cuid())
+  publicId               String             @unique @map("public_id")
+  merchantId             String             @map("merchant_id")
+  customerId             String             @map("customer_id")
+  planId                 String             @map("plan_id")
+  defaultPaymentMethodId String?            @map("default_payment_method_id")
+  status                 SubscriptionStatus
+  currentPeriodStart     DateTime           @map("current_period_start")
+  currentPeriodEnd       DateTime           @map("current_period_end")
+  cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
+  canceledAt             DateTime?          @map("canceled_at")
+  trialEnd               DateTime?          @map("trial_end")
+  createdAt              DateTime           @default(now()) @map("created_at")
+  updatedAt              DateTime           @updatedAt @map("updated_at")
+
+  merchant             Merchant       @relation(fields: [merchantId], references: [id])
+  customer             Customer       @relation(fields: [customerId], references: [id])
+  plan                 Plan           @relation(fields: [planId], references: [id])
+  defaultPaymentMethod PaymentMethod? @relation(fields: [defaultPaymentMethodId], references: [id])
+  invoices             Invoice[]
+
+  @@index([merchantId, status])
+  @@index([customerId])
+  @@index([status, currentPeriodEnd])
+  @@map("subscriptions")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  OPEN
+  PAID
+  VOID
+  UNCOLLECTIBLE
+}
+
+model Invoice {
+  id                   String        @id @default(cuid())
+  publicId             String        @unique @map("public_id")
+  number               String
+  merchantId           String        @map("merchant_id")
+  customerId           String        @map("customer_id")
+  subscriptionId       String?       @map("subscription_id")
+  paymentIntentId      String?       @unique @map("payment_intent_id")
+  status               InvoiceStatus @default(DRAFT)
+  currency             String        @db.Char(3)
+  amountDue            BigInt        @map("amount_due")
+  amountPaid           BigInt        @default(0) @map("amount_paid")
+  description          String?
+  dueDate              DateTime?     @map("due_date")
+  finalizedAt          DateTime?     @map("finalized_at")
+  paidAt               DateTime?     @map("paid_at")
+  voidedAt             DateTime?     @map("voided_at")
+  attemptCount         Int           @default(0) @map("attempt_count")
+  nextPaymentAttemptAt DateTime?     @map("next_payment_attempt_at")
+  createdAt            DateTime      @default(now()) @map("created_at")
+  updatedAt            DateTime      @updatedAt @map("updated_at")
+
+  merchant      Merchant          @relation(fields: [merchantId], references: [id])
+  customer      Customer          @relation(fields: [customerId], references: [id])
+  subscription  Subscription?     @relation(fields: [subscriptionId], references: [id])
+  paymentIntent PaymentIntent?    @relation(fields: [paymentIntentId], references: [id])
+  lineItems     InvoiceLineItem[]
+
+  @@unique([merchantId, number])
+  @@index([merchantId, status, createdAt])
+  @@index([customerId])
+  @@index([status, nextPaymentAttemptAt])
+  @@map("invoices")
+}
+
+model InvoiceLineItem {
+  id          String @id @default(cuid())
+  invoiceId   String @map("invoice_id")
+  description String
+  quantity    Int    @default(1)
+  unitAmount  BigInt @map("unit_amount")
+  amount      BigInt
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_line_items")
+}
+
+// ---------------------------------------------------------------------------
+// Refunds & disputes
+// ---------------------------------------------------------------------------
+
+enum RefundReason {
+  DUPLICATE
+  FRAUDULENT
+  REQUESTED_BY_CUSTOMER
+  OTHER
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+model Refund {
+  id              String       @id @default(cuid())
+  publicId        String       @unique @map("public_id")
+  merchantId      String       @map("merchant_id")
+  paymentIntentId String       @map("payment_intent_id")
+  amount          BigInt
+  currency        String       @db.Char(3)
+  reason          RefundReason @default(REQUESTED_BY_CUSTOMER)
+  status          RefundStatus @default(PENDING)
+  failureReason   String?      @map("failure_reason")
+  processedAt     DateTime?    @map("processed_at")
+  createdBy       String?      @map("created_by")
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  merchant      Merchant      @relation(fields: [merchantId], references: [id])
+  paymentIntent PaymentIntent @relation(fields: [paymentIntentId], references: [id])
+
+  @@index([merchantId, createdAt])
+  @@index([paymentIntentId])
+  @@map("refunds")
+}
+
+enum DisputeReason {
+  FRAUDULENT
+  PRODUCT_NOT_RECEIVED
+  PRODUCT_UNACCEPTABLE
+  DUPLICATE
+  CREDIT_NOT_PROCESSED
+  GENERAL
+}
+
+enum DisputeStatus {
+  NEEDS_RESPONSE
+  UNDER_REVIEW
+  WON
+  LOST
+}
+
+model Dispute {
+  id                  String        @id @default(cuid())
+  publicId            String        @unique @map("public_id")
+  merchantId          String        @map("merchant_id")
+  paymentIntentId     String        @map("payment_intent_id")
+  amount              BigInt
+  currency            String        @db.Char(3)
+  reason              DisputeReason
+  status              DisputeStatus @default(NEEDS_RESPONSE)
+  evidenceText        String?       @map("evidence_text")
+  evidenceSubmittedAt DateTime?     @map("evidence_submitted_at")
+  dueBy               DateTime      @map("due_by")
+  resolvedAt          DateTime?     @map("resolved_at")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  merchant      Merchant      @relation(fields: [merchantId], references: [id])
+  paymentIntent PaymentIntent @relation(fields: [paymentIntentId], references: [id])
+
+  @@index([merchantId, status])
+  @@index([paymentIntentId])
+  @@map("disputes")
+}
+
+// ---------------------------------------------------------------------------
+// Webhooks
+// ---------------------------------------------------------------------------
+
+enum WebhookEndpointStatus {
+  ENABLED
+  DISABLED
+}
+
+model WebhookEndpoint {
+  id            String                @id @default(cuid())
+  publicId      String                @unique @map("public_id")
+  merchantId    String                @map("merchant_id")
+  url           String
+  secret        String
+  description   String?
+  enabledEvents String[]              @map("enabled_events")
+  status        WebhookEndpointStatus @default(ENABLED)
+  createdAt     DateTime              @default(now()) @map("created_at")
+  updatedAt     DateTime              @updatedAt @map("updated_at")
+
+  merchant   Merchant          @relation(fields: [merchantId], references: [id])
+  deliveries WebhookDelivery[]
+
+  @@index([merchantId])
+  @@map("webhook_endpoints")
+}
+
+model WebhookEvent {
+  id         String   @id @default(cuid())
+  publicId   String   @unique @map("public_id")
+  merchantId String   @map("merchant_id")
+  type       String
+  payload    Json
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  merchant   Merchant          @relation(fields: [merchantId], references: [id])
+  deliveries WebhookDelivery[]
+
+  @@index([merchantId, type, createdAt])
+  @@map("webhook_events")
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  RETRYING
+  SUCCEEDED
+  FAILED
+}
+
+model WebhookDelivery {
+  id                 String                @id @default(cuid())
+  eventId            String                @map("event_id")
+  endpointId         String                @map("endpoint_id")
+  status             WebhookDeliveryStatus @default(PENDING)
+  attemptCount       Int                   @default(0) @map("attempt_count")
+  responseStatusCode Int?                  @map("response_status_code")
+  responseBody       String?               @map("response_body")
+  lastAttemptAt      DateTime?             @map("last_attempt_at")
+  nextAttemptAt      DateTime?             @map("next_attempt_at")
+  createdAt          DateTime              @default(now()) @map("created_at")
+  updatedAt          DateTime              @updatedAt @map("updated_at")
+
+  event    WebhookEvent    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  endpoint WebhookEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([endpointId, createdAt])
+  @@map("webhook_deliveries")
+}
+
+// ---------------------------------------------------------------------------
+// Platform: notifications, audit, idempotency, fraud
+// ---------------------------------------------------------------------------
+
+enum NotificationType {
+  PAYMENT_SUCCEEDED
+  PAYMENT_FAILED
+  REFUND_PROCESSED
+  DISPUTE_OPENED
+  DISPUTE_CLOSED
+  SUBSCRIPTION_RENEWED
+  SUBSCRIPTION_PAYMENT_FAILED
+  SECURITY
+  SYSTEM
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String           @map("user_id")
+  type      NotificationType
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+enum ActorType {
+  USER
+  API_KEY
+  SYSTEM
+}
+
+model AuditLog {
+  id           String    @id @default(cuid())
+  actorType    ActorType @map("actor_type")
+  actorId      String?   @map("actor_id")
+  merchantId   String?   @map("merchant_id")
+  action       String
+  resourceType String    @map("resource_type")
+  resourceId   String?   @map("resource_id")
+  ipAddress    String?   @map("ip_address")
+  userAgent    String?   @map("user_agent")
+  metadata     Json?
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  merchant Merchant? @relation(fields: [merchantId], references: [id])
+
+  @@index([merchantId, createdAt])
+  @@index([actorType, actorId, createdAt])
+  @@index([resourceType, resourceId])
+  @@map("audit_logs")
+}
+
+enum IdempotencyKeyStatus {
+  PROCESSING
+  COMPLETED
+}
+
+model IdempotencyKey {
+  id             String               @id @default(cuid())
+  merchantId     String               @map("merchant_id")
+  key            String
+  requestMethod  String               @map("request_method")
+  requestPath    String               @map("request_path")
+  requestHash    String               @map("request_hash")
+  status         IdempotencyKeyStatus @default(PROCESSING)
+  responseStatus Int?                 @map("response_status")
+  responseBody   Json?                @map("response_body")
+  expiresAt      DateTime             @map("expires_at")
+  createdAt      DateTime             @default(now()) @map("created_at")
+
+  merchant Merchant @relation(fields: [merchantId], references: [id])
+
+  @@unique([merchantId, key])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+enum FraudVerdict {
+  ALLOW
+  REVIEW
+  BLOCK
+}
+
+model FraudAssessment {
+  id              String       @id @default(cuid())
+  paymentIntentId String       @unique @map("payment_intent_id")
+  merchantId      String       @map("merchant_id")
+  score           Int
+  verdict         FraudVerdict
+  signals         Json
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  paymentIntent PaymentIntent @relation(fields: [paymentIntentId], references: [id])
+  merchant      Merchant      @relation(fields: [merchantId], references: [id])
+
+  @@index([merchantId, verdict, createdAt])
+  @@map("fraud_assessments")
+}
