@@ -104,9 +104,20 @@ export async function onboardActiveMerchant(ctx: TestContext): Promise<MerchantF
     .send({ email, password, firstName: 'Test', lastName: 'Owner' })
     .expect(201);
 
-  const emailJob = ctx.bus.take(QUEUES.email).at(0)?.payload as
-    { context: { link: string } } | undefined;
-  const token = new URL(emailJob!.context.link).searchParams.get('token')!;
+  const emailJobs = ctx.bus.take(QUEUES.email);
+  const verification = emailJobs.find((job) => {
+    const payload = job.payload as { template?: string; context?: { link?: string } };
+    return payload.template === 'verify-email' && typeof payload.context?.link === 'string';
+  })?.payload as { context: { link: string } } | undefined;
+
+  if (!verification?.context.link) {
+    throw new Error('Expected verify-email job with a link after register');
+  }
+
+  const token = new URL(verification.context.link).searchParams.get('token');
+  if (!token) {
+    throw new Error(`Verification link is missing a token: ${verification.context.link}`);
+  }
   await request.post('/api/v1/auth/verify-email').send({ token }).expect(200);
 
   const login = await request.post('/api/v1/auth/login').send({ email, password }).expect(200);

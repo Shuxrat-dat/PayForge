@@ -23,7 +23,7 @@ export const CURRENCIES: Record<string, CurrencyDefinition> = {
 
 export const SUPPORTED_CURRENCIES = Object.keys(CURRENCIES);
 
-// Generous ceiling to catch fat-fingered amounts before they reach the ledger.
+/** Upper bound so absurd amounts never reach the ledger. */
 export const MAX_CHARGE_AMOUNT = 99_999_999_999n;
 
 export function isSupportedCurrency(code: string): boolean {
@@ -41,10 +41,17 @@ export function normalizeCurrency(code: string): string {
 }
 
 export function assertChargeableAmount(amount: bigint, currency: string): void {
-  const def = CURRENCIES[normalizeCurrency(currency)] as CurrencyDefinition;
+  const code = normalizeCurrency(currency);
+  const def = CURRENCIES[code];
+  if (!def) {
+    throw new UnprocessableError(
+      `Currency '${currency}' is not supported`,
+      'currency_not_supported',
+    );
+  }
   if (amount < def.minCharge) {
     throw new UnprocessableError(
-      `Amount must be at least ${formatAmount(def.minCharge, currency)}`,
+      `Amount must be at least ${formatAmount(def.minCharge, code)}`,
       'amount_too_small',
     );
   }
@@ -54,18 +61,18 @@ export function assertChargeableAmount(amount: bigint, currency: string): void {
 }
 
 export function formatAmount(amount: bigint, currency: string): string {
-  const upper = currency.toUpperCase();
-  const def = CURRENCIES[upper];
+  const code = currency.toUpperCase();
+  const def = CURRENCIES[code];
   if (!def || def.decimals === 0) {
-    return `${amount} ${upper}`;
+    return `${amount} ${code}`;
   }
   const divisor = 10n ** BigInt(def.decimals);
   const whole = amount / divisor;
   const fraction = (amount % divisor).toString().padStart(def.decimals, '0');
-  return `${whole}.${fraction} ${upper}`;
+  return `${whole}.${fraction} ${code}`;
 }
 
+/** Platform fee in minor units. Always rounds up (never under-collect). */
 export function calculateFee(amount: bigint, feeBps: number): bigint {
-  // Rounds up so the platform never undercollects by a fractional minor unit.
   return (amount * BigInt(feeBps) + 9999n) / 10000n;
 }

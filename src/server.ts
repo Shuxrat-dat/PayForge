@@ -6,25 +6,25 @@ import { connectPrisma, disconnectPrisma } from './infra/prisma';
 import { rabbit } from './infra/rabbitmq';
 import { connectRedis, disconnectRedis } from './infra/redis';
 
+const SHUTDOWN_TIMEOUT_MS = 10_000;
+
 async function main(): Promise<void> {
   await connectPrisma();
   await connectRedis();
   await rabbit.connect();
 
-  const container = buildContainer();
-  const app = createApp(container);
-
+  const app = createApp(buildContainer());
   const server = app.listen(env.PORT, () => {
-    logger.info(`api listening on :${env.PORT}`, { docs: `${env.API_BASE_URL}/docs` });
+    logger.info(`API listening on :${env.PORT}`, { docs: `${env.API_BASE_URL}/docs` });
   });
 
   let shuttingDown = false;
+
   const shutdown = (signal: string) => {
-    if (shuttingDown) {
-      return;
-    }
+    if (shuttingDown) return;
     shuttingDown = true;
-    logger.info('api shutting down', { signal });
+    logger.info('API shutting down', { signal });
+
     server.close(() => {
       void (async () => {
         await rabbit.close();
@@ -33,8 +33,9 @@ async function main(): Promise<void> {
         process.exit(0);
       })();
     });
-    // Do not wait forever for keep-alive connections.
-    setTimeout(() => process.exit(1), 10_000).unref();
+
+    // Force exit if keep-alive connections hang
+    setTimeout(() => process.exit(1), SHUTDOWN_TIMEOUT_MS).unref();
   };
 
   process.on('SIGINT', () => shutdown('SIGINT'));
@@ -42,6 +43,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: Error) => {
-  logger.error('api failed to start', { error: error.message, stack: error.stack });
+  logger.error('API failed to start', { error: error.message, stack: error.stack });
   process.exit(1);
 });

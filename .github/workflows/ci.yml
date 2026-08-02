@@ -48,8 +48,10 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      # CI Postgres service listens on 5432 inside the runner (not Docker Compose host mapping)
       TEST_DATABASE_URL: postgresql://payforge:payforge@localhost:5432/payforge_test?schema=public
       TEST_REDIS_URL: redis://localhost:6379/1
+      API_BASE_URL: http://localhost:3002
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

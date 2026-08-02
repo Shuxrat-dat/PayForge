@@ -73,8 +73,7 @@ export interface Container {
   adminService: AdminService;
 }
 
-// Composition root. Everything is wired explicitly: constructor injection,
-// no reflection, no magic — the dependency graph is this file.
+/** Wires repositories → services → controllers. One place for the whole dependency graph. */
 export function buildContainer(bus: MessageBus = messageBus): Container {
   const auditRepository = new AuditRepository(prisma);
   const auditService = new AuditService(auditRepository);

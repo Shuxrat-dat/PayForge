@@ -26,9 +26,10 @@ import { serializePaymentIntent } from './payment-intent.service';
 const MAX_INVOICE_ATTEMPTS = 3;
 const DUNNING_RETRY_DELAY_MS = 24 * 60 * 60 * 1000;
 
-// Simulates the card network round-trip and settles the outcome: money
-// movement, fee collection, linked checkout/invoice state, webhooks and
-// notifications. This is the only place a payment becomes real.
+/**
+ * Settles a payment after the (simulated) card network responds:
+ * ledger credit, fees, invoice/subscription updates, webhooks, emails.
+ */
 export class PaymentProcessor {
   constructor(
     private readonly intents: PaymentIntentRepository,
@@ -56,7 +57,7 @@ export class PaymentProcessor {
     }
 
     if (!env.isTest) {
-      // Card networks are not instant; make the async flow observable.
+      // Fake network latency so the PROCESSING → SUCCEEDED gap is visible in demos
       await sleep(300 + Math.floor(Math.random() * 700));
     }
 

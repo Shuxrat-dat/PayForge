@@ -32,6 +32,10 @@ export function createApp(container: Container): Express {
   app.use(requestContext());
   app.use(requestLogger());
 
+  app.get('/', (_req, res) => {
+    res.redirect(302, '/docs');
+  });
+
   app.use('/health', healthRoutes());
   mountDocs(app);
   app.use('/api/v1', buildApiRouter(container));

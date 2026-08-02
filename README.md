@@ -4,80 +4,75 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)
 
-A sandbox payment processing platform in the spirit of Stripe: payment intents, hosted
-checkout, wallets with a real ledger, subscriptions with dunning, refunds, disputes and
-signed webhooks — built as a portfolio-grade backend to demonstrate how a payments
-system is actually put together.
+Песочница платёжного шлюза в духе Stripe: payment intents, hosted checkout, кошельки с леджером, подписки с dunning, рефанды, диспуты и подписанные вебхуки. Портфолио-бэкенд, который показывает, как на самом деле собирается платёжная система.
 
-> **No real money moves here.** The card network is simulated with deterministic test
-> cards; everything else — idempotency, double-entry style ledger postings, webhook
-> signing, retry queues — works the way a production gateway would.
+> **Реальные деньги здесь не двигаются.** Карточная сеть симулируется тестовыми картами; всё остальное — идемпотентность, проводки по леджеру, подпись вебхуков, очереди ретраев — работает как у боевого шлюза.
 
 ---
 
-## Features
+## Возможности
 
-**Payments core**
+**Платежи**
 
-- Payment intents with a guarded state machine (`REQUIRES_PAYMENT_METHOD → … → SUCCEEDED/FAILED`)
-- Asynchronous settlement through a RabbitMQ worker with simulated card-network latency
-- Platform fee collection in basis points, rounded in the platform's favor
-- Full and partial refunds with over-refund protection
-- Disputes with funds held on the merchant balance until resolution
-- Hosted checkout sessions with public payment endpoints and automatic expiry
+- Payment intents с защищённым стейт-машиной (`REQUIRES_PAYMENT_METHOD → … → SUCCEEDED/FAILED`)
+- Асинхронный клиринг через воркер RabbitMQ с имитацией задержки сети
+- Комиссия платформы в basis points, округление вверх в пользу платформы
+- Полные и частичные рефанды с защитой от перевозврата
+- Диспуты с холдом средств на балансе мерчанта до решения
+- Hosted checkout с публичными эндпоинтами и автоистечением сессий
 
-**Money**
+**Деньги**
 
-- All amounts are `BigInt` minor units — floats never touch money
-- Per-currency wallets with row-locked, idempotent ledger postings (`SELECT … FOR UPDATE`)
-- Transaction history with fees and net amounts, filterable and searchable
-- 12 currencies including zero-decimal (JPY, KRW)
+- Суммы только в `BigInt` (минорные единицы) — float к деньгам не допускается
+- Кошельки по валютам с `SELECT … FOR UPDATE` и идемпотентными проводками
+- История транзакций с комиссией и net-суммой
+- 12 валют, включая zero-decimal (JPY, KRW)
 
-**Billing**
+**Биллинг**
 
-- Plans with day/week/month/year intervals and trial periods
-- Subscriptions with period advancement on renewal (Stripe semantics), `cancel_at_period_end`, resume
-- Invoices with per-merchant sequential numbers, finalization, voiding
-- Dunning: 3 payment attempts 24h apart, then `UNCOLLECTIBLE` invoice + `UNPAID` subscription
+- Планы с интервалами day/week/month/year и триалом
+- Подписки с продлением периода (семантика Stripe), `cancel_at_period_end`, resume
+- Счета с последовательной нумерацией, финализацией и void
+- Dunning: 3 попытки оплаты с интервалом 24ч, затем `UNCOLLECTIBLE` + `UNPAID`
 
-**Platform**
+**Платформа**
 
-- JWT auth with rotating refresh tokens and token-reuse detection (stolen token kills the session chain)
-- Email verification and password reset flows via a queue-backed mailer
-- RBAC with roles and permissions; admin API for approving merchants and resolving disputes
-- API keys (`sk_test_…` / `pk_test_…`) stored as SHA-256 hashes, shown exactly once
-- Idempotency keys with response replay and request-hash mismatch detection
-- Webhooks with HMAC signatures (`t=…,v1=…`), escalating retries (1m/5m/30m/2h) and a dead-letter state
-- Rule-based fraud scoring (velocity via Redis, card sharing, amount anomalies) with ALLOW/REVIEW/BLOCK verdicts
-- Redis-backed rate limiting with separate buckets for login, auth, API and public traffic
-- Structured Winston logging with request ids, audit trail, in-app notifications
-- Health endpoints (`/health/live`, `/health/ready`) that check Postgres, Redis and RabbitMQ
+- JWT + ротация refresh-токенов и детект повторного использования (украденный токен убивает всю цепочку сессии)
+- Верификация email и сброс пароля через очередь писем
+- RBAC; админ-API для апрува мерчантов и резолва диспутов
+- API-ключи (`sk_test_…` / `pk_test_…`) хранятся как SHA-256, показываются один раз
+- Idempotency-Key с реплеем ответа и проверкой хеша тела
+- Вебхуки с HMAC (`t=…,v1=…`), ретраи 1м/5м/30м/2ч и dead-letter
+- Fraud-скоринг (velocity в Redis, шаринг карты, аномалии суммы) → ALLOW/REVIEW/BLOCK
+- Rate limiting в Redis (login / auth / API / public)
+- Структурированные логи Winston, audit trail, in-app уведомления
+- Health: `/health/live`, `/health/ready` (Postgres, Redis, RabbitMQ)
 
-## Architecture
+## Архитектура
 
 ```mermaid
 flowchart LR
     subgraph Clients
         DASH[Dashboard / JWT]
-        SRV[Merchant server / API key]
-        PUB[Hosted checkout page]
+        SRV[Сервер мерчанта / API key]
+        PUB[Hosted checkout]
     end
 
     subgraph API["API (Express)"]
         MW[helmet · cors · rate limit · auth · idempotency]
-        MODS[Feature modules<br/>controller → service → repository]
+        MODS[Модули<br/>controller → service → repository]
     end
 
-    subgraph Async["Worker process"]
-        SCHED[Scheduler<br/>renewals · dunning · expiry · webhook retries]
-        CONS[Consumers<br/>payment · webhook · email · notification]
+    subgraph Async["Воркер"]
+        SCHED[Планировщик<br/>renewals · dunning · expiry · webhook retries]
+        CONS[Консьюмеры<br/>payment · webhook · email · notification]
     end
 
     PG[(PostgreSQL<br/>Prisma)]
-    RD[(Redis<br/>rate limits · OTP · locks · fraud velocity)]
-    MQ[(RabbitMQ<br/>4 queues + retry + DLQ)]
+    RD[(Redis<br/>rate limits · OTP · locks · fraud)]
+    MQ[(RabbitMQ<br/>4 очереди + retry + DLQ)]
     SMTP[Mailpit / SMTP]
-    EXT[Merchant webhook endpoints]
+    EXT[Webhook-эндпоинты мерчанта]
 
     DASH & SRV & PUB --> MW --> MODS
     MODS --> PG
@@ -90,36 +85,34 @@ flowchart LR
     CONS -- signed POST --> EXT
 ```
 
-Both entry points (`src/server.ts` and `src/workers/index.ts`) share the same service
-layer, wired in a single explicit composition root ([src/container.ts](src/container.ts)) —
-constructor injection, no decorators, no reflection.
+Оба входа (`src/server.ts` и `src/workers/index.ts`) используют один слой сервисов из [src/container.ts](src/container.ts) — явная композиция, без декораторов и reflection.
 
-### Payment lifecycle
+### Жизненный цикл платежа
 
 ```mermaid
 sequenceDiagram
-    participant M as Merchant server
+    participant M as Сервер мерчанта
     participant API as Payforge API
     participant Q as RabbitMQ
-    participant W as Worker
+    participant W as Воркер
     participant DB as Postgres
 
     M->>API: POST /payment-intents (Idempotency-Key)
-    API->>DB: create intent (REQUIRES_CONFIRMATION)
+    API->>DB: создать intent (REQUIRES_CONFIRMATION)
     API-->>M: 201 + client_secret
     M->>API: POST /payment-intents/:id/confirm
-    API->>API: fraud assessment (BLOCK ends here)
-    API->>DB: transition to PROCESSING (guarded)
+    API->>API: fraud assessment (BLOCK — стоп)
+    API->>DB: переход в PROCESSING
     API->>Q: process_payment_intent
     API-->>M: 200 (PROCESSING)
     Q->>W: job
-    W->>W: simulated card network
-    W->>DB: one transaction: payment + ledger credit (amount − fee) + txn record
-    W->>Q: webhook delivery jobs, receipt email
-    W-->>M: signed payment_intent.succeeded webhook
+    W->>W: симуляция карточной сети
+    W->>DB: одна транзакция: payment + credit (amount − fee) + txn
+    W->>Q: вебхуки, письмо-чек
+    W-->>M: signed payment_intent.succeeded
 ```
 
-### Data model (core entities)
+### Модель данных (ядро)
 
 ```mermaid
 erDiagram
@@ -146,28 +139,26 @@ erDiagram
     WebhookEvent ||--o{ WebhookDelivery : fans-out
 ```
 
-The full schema (32 models, snake_case mapped, indexed for the actual query patterns —
-webhook retry sweeps, renewal scans, dunning) lives in
-[prisma/schema.prisma](prisma/schema.prisma).
+Полная схема (32 модели) — в [prisma/schema.prisma](prisma/schema.prisma).
 
-## Stack
+## Стек
 
-| Layer      | Choice                                                        |
-| ---------- | ------------------------------------------------------------- |
+| Слой       | Выбор                                                          |
+| ---------- | -------------------------------------------------------------- |
 | Runtime    | Node.js 20+, TypeScript 5 (strict, `noUncheckedIndexedAccess`) |
 | HTTP       | Express 4, Helmet, CORS, cookie-parser                         |
-| Data       | PostgreSQL 16, Prisma ORM                                      |
-| Cache      | Redis 7 (ioredis) — rate limits, locks, session revocation     |
-| Queue      | RabbitMQ 3.13 — direct exchange, per-queue retry + DLQ         |
-| Auth       | argon2id, JWT access + opaque rotating refresh tokens          |
-| Validation | Zod DTOs + Zod-parsed environment                              |
-| Docs       | OpenAPI 3 + Swagger UI at `/docs`                              |
-| Tests      | Jest, Supertest, ts-jest                                       |
-| Tooling    | ESLint 9 (flat, type-aware), Prettier, GitHub Actions          |
+| Данные     | PostgreSQL 16, Prisma ORM                                      |
+| Кэш        | Redis 7 (ioredis)                                              |
+| Очереди    | RabbitMQ 3.13 — direct exchange, retry + DLQ                   |
+| Auth       | argon2id, JWT + opaque rotating refresh tokens                 |
+| Валидация  | Zod DTO + Zod-парсинг env                                      |
+| Документация | OpenAPI 3 + Swagger UI на `/docs`                            |
+| Тесты      | Jest, Supertest, ts-jest                                       |
+| CI         | ESLint 9, Prettier, GitHub Actions                             |
 
-## Getting started
+## Быстрый старт
 
-### With Docker (recommended)
+### Docker (рекомендуется)
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/payforge.git
@@ -175,189 +166,166 @@ cd payforge
 docker compose up --build
 ```
 
-This starts Postgres, Redis, RabbitMQ (management UI on `:15672`, `payforge`/`payforge`),
-Mailpit (`:8025`), runs migrations + seed, then boots the API on `:3000` and the worker.
+Поднимаются Postgres, Redis, RabbitMQ (UI `:15672`, логин/пароль `payforge`/`payforge`), Mailpit (`:8025`), миграции + seed, API на **`:3002`** и воркер.
 
-Seeded accounts:
-
-| Account  | Email                | Password              |
+| Аккаунт  | Email                | Пароль                |
 | -------- | -------------------- | --------------------- |
 | Admin    | `admin@payforge.dev` | `admin-payforge-2026` |
 | Merchant | `demo@payforge.dev`  | `demo-payforge-2026`  |
 
-The seed also prints a ready-to-use `sk_test_…` key for the demo merchant
-(check the `migrate` container logs).
+Seed печатает готовый `sk_test_…` в логах контейнера `migrate`.
 
-### Local development
+> **Порты на хосте.** Postgres проброшен на `5433`, API — на `3002`, чтобы не конфликтовать с локальным Postgres на `5432` и другими приложениями на `3000`/`3001`.
+
+### Локальная разработка
 
 ```bash
-cp .env.example .env            # fill in the two secrets
+cp .env.example .env            # задайте два секрета (мин. 32 символа)
 docker compose up postgres redis rabbitmq mailpit -d
 npm install
 npx prisma migrate dev
 npm run db:seed
-npm run dev                     # API with hot reload
-npm run dev:worker              # worker, in a second terminal
+npm run dev                     # API с hot reload
+npm run dev:worker              # воркер во втором терминале
 ```
 
-Swagger UI: <http://localhost:3000/docs> · Mailpit inbox: <http://localhost:8025>
+- Swagger: <http://localhost:3002/docs>
+- Mailpit: <http://localhost:8025>
 
-### Test cards
+### Тестовые карты
 
-| Number             | Result                          |
+| Номер              | Результат                       |
 | ------------------ | ------------------------------- |
-| `4242424242424242` | Succeeds                        |
-| `4000000000000002` | Declined (`card_declined`)      |
-| `4000000000009995` | Declined (`insufficient_funds`) |
-| `4000000000000069` | Declined (`expired_card`)       |
-| `4000000000000119` | Declined (`processing_error`)   |
+| `4242424242424242` | Успех                           |
+| `4000000000000002` | Decline (`card_declined`)       |
+| `4000000000009995` | Decline (`insufficient_funds`)  |
+| `4000000000000069` | Decline (`expired_card`)        |
+| `4000000000000119` | Decline (`processing_error`)    |
 
-Any other Luhn-valid number succeeds. PANs are validated, fingerprinted and discarded —
-only brand + last4 are stored. CVCs are never persisted.
+Любой другой Luhn-валидный номер проходит. PAN проверяется, fingerprint считается, сам номер не хранится — только brand + last4. CVC не сохраняется никогда.
 
-## API in five minutes
+## API за пять минут
 
 ```bash
-# 1. Charge a customer (server-to-server, secret key)
-curl -s http://localhost:3000/api/v1/customers \
+# 1. Списать с клиента (server-to-server, secret key)
+curl -s http://localhost:3002/api/v1/customers \
   -H "Authorization: Bearer $SK" -H "Content-Type: application/json" \
   -d '{"email":"buyer@example.com","name":"Buyer"}'
 
-curl -s http://localhost:3000/api/v1/customers/$CUSTOMER/payment-methods \
+curl -s http://localhost:3002/api/v1/customers/$CUSTOMER/payment-methods \
   -H "Authorization: Bearer $SK" -H "Content-Type: application/json" \
   -d '{"cardNumber":"4242424242424242","expMonth":12,"expYear":2030,"cvc":"123"}'
 
-curl -s http://localhost:3000/api/v1/payment-intents \
+curl -s http://localhost:3002/api/v1/payment-intents \
   -H "Authorization: Bearer $SK" -H "Content-Type: application/json" \
   -H "Idempotency-Key: order-1042" \
   -d '{"amount":10000,"currency":"USD","customerId":"'$CUSTOMER'","paymentMethodId":"'$PM'"}'
 
-curl -s -X POST http://localhost:3000/api/v1/payment-intents/$PI/confirm \
+curl -s -X POST http://localhost:3002/api/v1/payment-intents/$PI/confirm \
   -H "Authorization: Bearer $SK" -H "Content-Type: application/json" -d '{}'
 
-# 2. Watch the money arrive (fee already deducted)
-curl -s http://localhost:3000/api/v1/wallets -H "Authorization: Bearer $SK"
+# 2. Проверить баланс (комиссия уже вычтена)
+curl -s http://localhost:3002/api/v1/wallets -H "Authorization: Bearer $SK"
 ```
 
-Conventions:
+Соглашения:
 
-- **Auth** — dashboard endpoints take a JWT, server endpoints take `sk_test_…`;
-  merchant-scoped reads accept either.
-- **Idempotency** — send `Idempotency-Key` on any POST; replays return the stored
-  response with `Idempotent-Replayed: true`, payload mismatches are rejected with 422.
-- **Pagination** — `?page=&pageSize=` (max 100), responses carry a `pagination` block.
-- **Errors** — always `{ "error": { "code", "message", "details?", "requestId?" } }`.
-- **Money** — integers in minor units, everywhere.
+- **Auth** — JWT для дашборда, `sk_test_…` для серверных вызовов; merchant-scoped эндпоинты принимают оба варианта.
+- **Idempotency** — заголовок `Idempotency-Key` на POST; повтор отдаёт сохранённый ответ с `Idempotent-Replayed: true`, другой payload → 422.
+- **Пагинация** — `?page=&pageSize=` (макс. 100), в ответе блок `pagination`.
+- **Ошибки** — всегда `{ "error": { "code", "message", "details?", "requestId?" } }`.
+- **Деньги** — целые минорные единицы везде.
 
-### Verifying webhook signatures
+### Проверка подписи вебхука
 
 ```ts
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 function verify(secret: string, body: string, header: string): boolean {
   const parts = Object.fromEntries(header.split(',').map((p) => p.split('=')));
-  if (Math.abs(Date.now() / 1000 - Number(parts.t)) > 300) return false; // replay guard
+  if (Math.abs(Date.now() / 1000 - Number(parts.t)) > 300) return false;
   const expected = createHmac('sha256', secret).update(`${parts.t}.${body}`).digest('hex');
   return timingSafeEqual(Buffer.from(expected), Buffer.from(parts.v1));
 }
 ```
 
-## Project structure
+## Структура проекта
 
 ```
 src/
-├── config/          env (zod-validated), winston logger
-├── infra/           prisma, redis, rabbitmq (topology + retry/DLQ), mailer
-├── middleware/      auth (JWT / API key / either), validation, rate limits,
-│                    idempotency, request context, error handler
-├── modules/         19 feature modules: controller → service → repository
-│   ├── payment-intents/   incl. payment-processor.ts — the settlement engine
-│   ├── wallets/           row-locked ledger postings
+├── config/          env (zod), winston logger
+├── infra/           prisma, redis, rabbitmq, mailer
+├── middleware/      auth, validation, rate limit, idempotency, errors
+├── modules/         feature-модули: controller → service → repository
+│   ├── payment-intents/   + payment-processor.ts — клиринг
+│   ├── wallets/           леджер под row-lock
 │   ├── webhooks/          emit, sign, deliver, retry
 │   └── …
-├── queues/          queue contracts + MessageBus abstraction
-├── workers/         consumers, scheduler (redis-locked interval jobs), email templates
-├── container.ts     explicit composition root
-├── app.ts           express assembly
-└── server.ts        bootstrap + graceful shutdown
+├── queues/          контракты очередей + MessageBus
+├── workers/         консьюмеры, планировщик, email-шаблоны
+├── container.ts     composition root
+├── app.ts           сборка Express
+└── server.ts        старт + graceful shutdown
 ```
 
-## Testing
+## Тесты
 
 ```bash
-npm run test:unit           # pure logic: money, ledger rules, auth service, fraud, signatures
-npm run test:integration    # real Postgres + Redis, full HTTP flows via supertest
+npm run test:unit           # money, auth, fraud, подписи, …
+npm run test:integration    # реальные Postgres + Redis, HTTP через supertest
 npm run test:coverage
 ```
 
-Integration tests replace RabbitMQ with an in-memory bus the test controls, so a test
-can confirm a payment, "run the worker" deterministically, and assert on the settled
-wallet balance. Flows covered end-to-end: registration → email verification → login →
-refresh rotation → token-reuse detection; charge → settle → refund; checkout by a guest
-customer; idempotency replay semantics; merchant data isolation.
+Интеграционные тесты подменяют RabbitMQ in-memory шиной: можно confirm → «прогнать воркер» → проверить баланс. Покрыты: регистрация → verify → login → refresh → reuse detection; charge → settle → refund; checkout гостем; идемпотентность; изоляция данных мерчантов.
 
-CI runs lint, format check, typecheck, both test suites (with service containers) and
-the production build on every push.
+Перед интеграционными тестами нужны Postgres (`:5433`) и Redis:
 
-## Environment variables
+```bash
+docker compose up -d postgres redis
+docker compose exec postgres createdb -U payforge payforge_test   # один раз
+npm run test:integration
+```
 
-| Variable                 | Default                 | Purpose                             |
+CI гоняет lint, format, typecheck, оба набора тестов и production build.
+
+## Переменные окружения
+
+| Переменная               | По умолчанию            | Назначение                          |
 | ------------------------ | ----------------------- | ----------------------------------- |
-| `PORT`                   | `3000`                  | API port                            |
-| `DATABASE_URL`           | —                       | Postgres connection string          |
-| `REDIS_URL`              | —                       | Redis connection string             |
-| `RABBITMQ_URL`           | —                       | AMQP connection string              |
-| `JWT_ACCESS_SECRET`      | —                       | HS256 secret, min 32 chars          |
-| `JWT_ACCESS_TTL_SECONDS` | `900`                   | Access token lifetime               |
-| `REFRESH_TOKEN_TTL_DAYS` | `30`                    | Session/refresh lifetime            |
-| `COOKIE_SECRET`          | —                       | cookie-parser secret, min 32 chars  |
-| `SMTP_HOST` / `SMTP_PORT`| `localhost` / `1025`    | Mail transport (Mailpit in dev)     |
-| `CORS_ORIGINS`           | —                       | Comma-separated allowed origins     |
-| `DASHBOARD_URL`          | `http://localhost:5173` | Base for links in emails            |
-| `TRUST_PROXY`            | `false`                 | Set `true` behind a reverse proxy   |
+| `PORT`                   | `3000`                  | Порт API внутри процесса            |
+| `DATABASE_URL`           | —                       | Postgres (`localhost:5433` в Docker)|
+| `REDIS_URL`              | —                       | Redis                               |
+| `RABBITMQ_URL`           | —                       | AMQP                                |
+| `JWT_ACCESS_SECRET`      | —                       | HS256, минимум 32 символа           |
+| `JWT_ACCESS_TTL_SECONDS` | `900`                   | TTL access-токена                   |
+| `REFRESH_TOKEN_TTL_DAYS` | `30`                    | TTL refresh / сессии                |
+| `COOKIE_SECRET`          | —                       | cookie-parser, минимум 32 символа   |
+| `SMTP_HOST` / `SMTP_PORT`| `localhost` / `1025`    | Почта (Mailpit в dev)               |
+| `CORS_ORIGINS`           | —                       | Origins через запятую               |
+| `DASHBOARD_URL`          | `http://localhost:5173` | База ссылок в письмах               |
+| `TRUST_PROXY`            | `false`                 | `true` за reverse proxy             |
 
-Full list with comments: [.env.example](.env.example).
+Полный список: [.env.example](.env.example).
 
-## Design decisions worth reading
+## Важные решения в коде
 
-- **Integer money.** Amounts are `BigInt` cents end to end; JSON serializers convert to
-  numbers only at the API boundary (safely below 2^53). Fees round *up* so the platform
-  never undercollects a fractional cent.
-- **Ledger before balance.** A wallet's balance is only ever changed together with a
-  ledger entry, inside one transaction, under `SELECT … FOR UPDATE`. Entries carry an
-  `entryKey` unique per wallet, which makes worker retries idempotent by construction.
-- **Guarded state transitions.** Status changes use `UPDATE … WHERE status IN (…)` and
-  check the affected row count — two workers can race, only one settles.
-- **Refresh token rotation with reuse detection.** Every refresh burns the token and
-  issues a new one; presenting a burned token revokes the whole session chain and writes
-  a security audit event. Revocations propagate to already-issued access tokens through
-  a short-TTL Redis marker.
-- **Queue retries vs. webhook retries.** Transient consumer failures ride a per-queue
-  retry queue (TTL + dead-letter back to the work queue, max 5 attempts, then DLQ).
-  Webhook delivery failures are *scheduled* instead (1m/5m/30m/2h) because a dead
-  endpoint should not clog the queue for hours.
-- **CSRF posture.** The API is a bearer-token API; the refresh token is the only cookie,
-  and it is `httpOnly` + `SameSite=Strict` + path-scoped to `/api/v1/auth`, which keeps
-  the classic CSRF vector closed without a token dance.
+- **Целочисленные деньги.** `BigInt` end-to-end; в JSON — `number` только на границе API (ниже 2^53). Комиссия округляется вверх.
+- **Сначала леджер, потом баланс.** Баланс меняется только вместе с записью леджера, в одной транзакции, под `FOR UPDATE`. `entryKey` делает ретраи воркера идемпотентными.
+- **Guarded transitions.** `UPDATE … WHERE status IN (…)` + проверка `count` — при гонке воркеров побеждает один.
+- **Ротация refresh + reuse detection.** Каждый refresh сжигает токен; повтор burned-токена отзывает всю сессию. Уже выданные access-токены гасятся короткоживущим маркером в Redis.
+- **Ретраи очереди ≠ ретраи вебхуков.** Транзиентные сбои консьюмера — retry-queue (TTL + DLX, макс. 5). Вебхуки планируются (1м/5м/30м/2ч), чтобы мёртвый endpoint не забивал очередь.
+- **CSRF.** API на bearer-токенах; единственная cookie — refresh (`httpOnly`, `SameSite=Strict`, path `/api/v1/auth`).
 
-## Screenshots
+## Что дальше
 
-> _Placeholders — add your own after running the stack._
+- Выплаты на банковские счета мерчантов (батчи, T+2)
+- Мультивалютный FX со снимками курса
+- Connect-подобные sub-merchant аккаунты
+- Cursor-пагинация для больших коллекций
+- Outbox для эмита вебхуков
+- OpenTelemetry + Prometheus
+- Отдельный tokenization-сервис для карт
 
-| Swagger UI | RabbitMQ queues | Mailpit inbox |
-| ---------- | --------------- | ------------- |
-| `docs/img/swagger.png` | `docs/img/rabbitmq.png` | `docs/img/mailpit.png` |
-
-## Future improvements
-
-- Payouts to merchant bank accounts (settlement batches, T+2 schedules)
-- Multi-currency FX conversion with rate snapshots per transaction
-- Connect-style platform accounts (charges on behalf of sub-merchants)
-- Cursor-based pagination for very large collections
-- Outbox pattern for webhook emission (currently emitted post-commit)
-- OpenTelemetry traces and Prometheus metrics endpoint
-- Payment method vaulting behind a separate tokenization service
-
-## License
+## Лицензия
 
 [MIT](LICENSE)

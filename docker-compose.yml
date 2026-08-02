@@ -3,7 +3,7 @@ name: payforge
 x-app-env: &app-env
   NODE_ENV: production
   PORT: "3000"
-  API_BASE_URL: http://localhost:3000
+  API_BASE_URL: http://localhost:3002
   DASHBOARD_URL: http://localhost:5173
   DATABASE_URL: postgresql://payforge:payforge@postgres:5432/payforge?schema=public
   REDIS_URL: redis://redis:6379
@@ -22,8 +22,9 @@ services:
       POSTGRES_USER: payforge
       POSTGRES_PASSWORD: payforge
       POSTGRES_DB: payforge
+    # 5433 on the host — avoids clashing with a local Postgres already on 5432
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -78,9 +79,12 @@ services:
       context: .
       target: runtime
     environment: *app-env
+    # 3002 on the host — 3000/3001 are often taken by other local apps
     ports:
-      - "3000:3000"
+      - "3002:3000"
     depends_on:
+      postgres:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
       redis:
@@ -88,6 +92,18 @@ services:
       rabbitmq:
         condition: service_healthy
     restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/health/live').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   worker:
     build:
@@ -96,6 +112,8 @@ services:
     command: node dist/workers/index.js
     environment: *app-env
     depends_on:
+      postgres:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
       redis:

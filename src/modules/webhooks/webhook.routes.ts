@@ -13,29 +13,40 @@ import {
 
 export function webhookRoutes(controller: WebhookController): Router {
   const router = Router();
-  router.use(merchantAuth());
+  const requireMerchant = merchantAuth();
+
+  // Auth is applied per-route (not via router.use) so this module can be
+  // mounted at the API root without turning every unknown path into 401.
 
   router.post(
     '/webhook-endpoints',
+    requireMerchant,
     validate({ body: createEndpointBody }),
     controller.createEndpoint,
   );
-  router.get('/webhook-endpoints', controller.listEndpoints);
-  router.get('/webhook-endpoints/:id', controller.getEndpoint);
+  router.get('/webhook-endpoints', requireMerchant, controller.listEndpoints);
+  router.get('/webhook-endpoints/:id', requireMerchant, controller.getEndpoint);
   router.patch(
     '/webhook-endpoints/:id',
+    requireMerchant,
     validate({ body: updateEndpointBody }),
     controller.updateEndpoint,
   );
-  router.delete('/webhook-endpoints/:id', controller.deleteEndpoint);
+  router.delete('/webhook-endpoints/:id', requireMerchant, controller.deleteEndpoint);
 
-  router.get('/webhook-events', validate({ query: eventListQuery }), controller.listEvents);
+  router.get(
+    '/webhook-events',
+    requireMerchant,
+    validate({ query: eventListQuery }),
+    controller.listEvents,
+  );
   router.get(
     '/webhook-deliveries',
+    requireMerchant,
     validate({ query: deliveryListQuery }),
     controller.listDeliveries,
   );
-  router.post('/webhook-deliveries/:id/retry', controller.retryDelivery);
+  router.post('/webhook-deliveries/:id/retry', requireMerchant, controller.retryDelivery);
 
   return router;
 }

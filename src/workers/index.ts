@@ -16,16 +16,16 @@ async function main(): Promise<void> {
   await startConsumers(container);
   const stopScheduler = startScheduler(container);
 
-  logger.info('worker is running');
+  logger.info('Worker is running');
 
   let shuttingDown = false;
+
   const shutdown = (signal: string) => {
-    if (shuttingDown) {
-      return;
-    }
+    if (shuttingDown) return;
     shuttingDown = true;
-    logger.info('worker shutting down', { signal });
+    logger.info('Worker shutting down', { signal });
     stopScheduler();
+
     void (async () => {
       await rabbit.close();
       await disconnectPrisma();
@@ -39,6 +39,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: Error) => {
-  logger.error('worker failed to start', { error: error.message, stack: error.stack });
+  logger.error('Worker failed to start', { error: error.message, stack: error.stack });
   process.exit(1);
 });

@@ -1,9 +1,6 @@
 import { type CardBrand } from '@prisma/client';
 
-// The platform is simulation-only: primary account numbers are never stored.
-// Well-known test numbers steer the simulated card network's response, the
-// same way Stripe's 4242/4000 test cards do.
-
+/** Luhn check for card numbers. PANs are validated then discarded — only brand + last4 are stored. */
 export function luhnValid(cardNumber: string): boolean {
   if (!/^\d{12,19}$/.test(cardNumber)) {
     return false;
